@@ -1,141 +1,91 @@
-# NoFrills Data Cleanser
+# NFInventoryManager
 
-**NoFrills Data Cleanser** is an inventory filtering and cleansing tool designed to ease the inventory management of the store owner that uses it. Each day, upon input of the inventory file of their departments, the application provides the owner with insightful features, such as finding their zero or "low" quantities. 
-The problem was borught to me by the owner of Girards No Frills, the store I've worked at for over 3 years now, Joe Girard. Originally he manually reconciled his data using excel functions, copy, and paste. 
+A desktop tool, built for a No Frills grocery store, that automates a daily inventory check. The owner
+used to do this by hand in Excel: export each department's inventory, find the items at zero or very
+low stock, remove the items on the store's do-not-order (DNO) list, and type the remaining article
+numbers into SAP one at a time.
 
-Joe knew what to look for in terms of edge cases for the input data, output data, and the significance behind it all. My job, as the programmer was to figure out how to put it all together, but this time **automatically**. 
-The product we have arrived at has been in use for over a month now, he expressed to me his gratitude,  telling me  "Thank you, I don't have to do a computer's job anymore". 
-Since then, the product has been outsourced to X new owners.
-
-
-The tool features a simple interface for identifying low and zero inventory quantities between all of a store's departments, and streamlining inventory updates back into the internal system using mouse and keyboard control.
-
----
+This tool does those steps in a Tkinter GUI. It filters the inventory exports with pandas, keeps the DNO
+list and daily inventory history in a shared PostgreSQL database, and enters the resulting article
+numbers into the SAP GUI through scripted mouse and keyboard input.
 
 ## Features
 
-### Zero Quantity Finder
+- **Inventory import.** Load one or more department Excel exports (`.xlsx`). Files are merged and
+  de-duplicated by article number. Indicator lights show which departments have been loaded. Selected
+  merchandise categories (for example, some produce and periodicals) are filtered out by a configurable
+  prefix list.
+- **Zero-stock finder.** Finds articles with inventory ≤ 0 that are not on the DNO list.
+- **Low-stock finder.** Finds articles with 0 < inventory ≤ `LOW_THRESHOLD` (default 2).
+- **SAP entry automation.** Sends the zero or low article list to the SAP entry screen with
+  PyAutoGUI, using fixed screen coordinates. The confirmation dialog shows an estimated duration.
+- **DNO management.** Add an article to the PostgreSQL `dno` table or deactivate one.
+  `dno_to_server.py` migrates an older local SQLite `dno.db` into PostgreSQL.
+- **Inventory history.** Uploads each day's counts to PostgreSQL. New articles are added to `products`,
+  and the day's count is upserted into a weekly `dailycheckin` row. Upload runs in a background thread
+  with a progress bar, and happens automatically on exit if it was not done manually.
+- **Product history chart.** Plots an article's daily inventory across a chosen range of ISO weeks
+  (Matplotlib embedded in Tkinter).
 
-- Identify articles with `inv_qty` of 0 in the inventory file.
-- Exclude any zero quantities listed in the `DNO` (Do Not Order) file.
+## Project structure
 
-### Low Quantity Finder
-
-- Identify articles with quantities greater than 0 but below a configurable threshold (`low`).
-- Default `low` threshold is set to 2 (can be adjusted via the interactive settings).
-
-### Tkinter Interactive Display
-
-- View departments and categories included in the cleanse.
-- Filter inventory using interactive buttons.
-
-### Automated Inventory Update
-
-- Using **PyAutoGUI**, update the cleansed quantities in the inventory window by simulating keyboard and mouse inputs with predefined coordinates.
-
-### DNO File Management
-
-- Add or remove articles from the `DNO` file.
-- Bulk update `DNO` using a `.txt` file.
-- Sync the `DNO` database across multiple devices via email.
-
-### Logging & Monitoring
-
-- Log the amount of data processed.
-- Track processed data counts and timestamps.
-
-### Customizable Parameters
-
-- Adjust hyperparameters (e.g., `low` quantity threshold) via a settings window.
-
----
-
-## Sample Input Files
-
-### Inventory File (`inventory.xlsx`)
-
-```plaintext
-dept    category    article    inv_qty
-grocery juice       2728       0
-meat    pork        3344       0
-home    pots        2224       0
-bakery  bread       5612       2
+```
+NFInventoryManager/
+├── server_integrated.py      # Main application (GUI, filtering, SAP automation, DB pipeline)
+├── dno_to_server.py          # One-off migration: SQLite dno.db -> PostgreSQL dno table
+├── Database Structure.txt    # PostgreSQL DDL for products and dailycheckin, plus an example query
+└── set_up_tools/
+    ├── findcord.py           # Prints mouse-click coordinates to calibrate SAP entry position
+    └── set_up.txt            # Setup checklist
 ```
 
-### Local DNO File (`dno.db`)
+## Requirements
 
-```plaintext
-article
-2728
-3344
-```
-
----
-
-## Filtering Methods
-
-### 1. `find_zeros()`
-
-Identifies articles with `inv_qty` of 0 that are **not** in the `DNO` file.
-
-**Example Output**: `2224`
-
-### 2. `find_lows(low_threshold=2)`
-
-Identifies articles with quantities above 0 but below the specified `low_threshold`.
-
-**Example Output**: `5612, 2`
-
----
-
-## Interactive GUI
-
-### Filter Buttons
-
-- **Find Zeros**: Filter zero-quantity items.
-- **Find Lows**: Filter low-quantity items.
-- **Send to SAP**: Initiate the automatic input to SAP.
-
-### DNO Management
-
-- **Add Article**: Add an article to the `DNO` file.
-- **Remove Article**: Remove an article from the `DNO` file.
-- **Bulk Add**: Add multiple articles from a `.txt` file.
-- **Sync DNO**: Overwrite the `DNO` database via email sync.
-
-### Owner Settings
-
-- Modify the departments the app tracks.
-- Adjust the `low` threshold.
-- Set up coordinates for automated input.
-
----
-
-## Installation
-
-### Dependencies
-
-Install required libraries using pip:
+- A desktop session with the SAP GUI client open (the automation types into the SAP window)
+- Python 3.12 (the version used in development)
+- A PostgreSQL database reachable from the workstation
 
 ```bash
-pip install pandas tkinter pyautogui sqlite3 xlrd
+pip install pandas openpyxl psycopg2-binary pyautogui pynput matplotlib
 ```
 
-### Run the Application
+## Setup
+
+1. **Database.** Create the `products` and `dailycheckin` tables using `Database Structure.txt`. The
+   `dno` table (`article VARCHAR(25) PRIMARY KEY, active BOOLEAN`) is created by `dno_to_server.py`, or
+   can be created by hand.
+2. **Connection settings.** Create a `config.json` next to the scripts. Keep it out of version control.
+   ```json
+   {
+     "host": "<db-host>",
+     "dbname": "<db-name>",
+     "user": "<db-user>",
+     "password": "<db-password>",
+     "port": 5432
+   }
+   ```
+3. **Screen coordinates.** Run `python set_up_tools/findcord.py`, click the SAP article-entry field, and
+   copy the printed coordinates into `entryx` / `entryy` in `send_to_SAP()` in `server_integrated.py`.
+4. **Store settings.** Department groupings, excluded categories and `LOW_THRESHOLD` are set in
+   `FiltererApp.__init__`.
+
+## Usage
 
 ```bash
-python main.py
+python server_integrated.py
 ```
 
----
-##Final Notes
+1. **Upload Excel** for each department export. The file needs these columns: `Department`,
+   `Merchandise Category`, `Article Description`, `Article`, `Inventory`.
+2. **Find Zeros** and/or **Find Lows**.
+3. Put the SAP window in the calibrated position, then click **Send N 0's to SAP** or
+   **Send N Lows to SAP**.
+4. Optionally click **Send Inventory to Server** to record the day's counts, or **View Product History**
+   to see an article's trend.
 
-Daily, the data cleansing application identifies and rectifies over 100s of inventory discrepencies across all departments, and prepares the data to be input back into the system to receive credit for properly managing your store's inventory. For each store it is employed in, it saves about hour of manual work an owner would otherwise need to do.
+## Notes
 
-The source files displayed in this repository are the product of Chris Ortiz and Joe Girard
-
-## Future Enhancements
-
-- Cloud synchronization for `DNO` files between devices.
-
----
+- The DNO filter is applied to the zero-stock list only. The low-stock list does not check it.
+- SAP input works by simulating mouse and keyboard input, not through an SAP API. It depends on the
+  window position and screen resolution.
+- The repository contains no measurements of time saved or other usage results.
